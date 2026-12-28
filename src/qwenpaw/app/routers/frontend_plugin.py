@@ -13,6 +13,7 @@ require a valid Bearer token.
 import json
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from ...plugins.lifecycle import PluginState
 from ...utils.io_utils import run_sync_io
@@ -150,6 +151,13 @@ async def list_frontend_plugins(
     A targeted PawApp lookup may return 503 while discovery is pending.
     """
     state = request.app.state
+    scan_flag = getattr(state, "plugin_scan_done", None)
+    scan_in_progress = scan_flag is not None and not scan_flag.is_set()
+    headers = (
+        {"X-QwenPaw-Frontend-Scan-In-Progress": "1"}
+        if scan_in_progress
+        else {}
+    )
     if (
         pawapp_id
         and _awaits_pawapp_scan(state, pawapp_id)
@@ -164,7 +172,10 @@ async def list_frontend_plugins(
     loader = getattr(state, "plugin_loader", None)
 
     if loader is None:
-        return await run_sync_io(_disk_frontends)
+        disk = await run_sync_io(_disk_frontends)
+        if scan_in_progress:
+            return JSONResponse(disk, headers=headers)
+        return disk
 
     result = []
     for _plugin_id, record in loader.get_all_loaded_plugins().items():
@@ -192,6 +203,12 @@ async def list_frontend_plugins(
             },
         )
 
+    # A list served while the background plugin scan is still running is a
+    # partial view that looks final (#9464): mark it so clients can tell
+    # "discovery ongoing" from "this is everything", without breaking
+    # consumers that ignore the header.
+    if scan_in_progress:
+        return JSONResponse(result, headers=headers)
     return result
 
 

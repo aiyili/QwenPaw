@@ -532,6 +532,9 @@ async def _application_lifespan(  # pylint: disable=too-many-statements,too-many
     app.state.get_agent_by_id = _get_agent_by_id
 
     app.state.startup_ready = asyncio.Event()
+    # Cleared until the background plugin scan finishes, so the
+    # frontend-plugin listing can mark partial views (#9464).
+    app.state.plugin_scan_done = asyncio.Event()
     app.state.market_ready = asyncio.Event()
     app.state.market_startup_failed = False
     app.state.startup_time = startup_start_time
@@ -851,6 +854,10 @@ async def _application_lifespan(  # pylint: disable=too-many-statements,too-many
                 # Observe failure even when no request is waiting for it.
                 startup_plugins_ready.exception()
             app.state.pawapp_scan_pending = False
+            # The plugin scan is over whether it succeeded or not: the
+            # frontend-plugin listing must stop marking partial views
+            # (#9464).
+            app.state.plugin_scan_done.set()
             if not app.state.market_ready.is_set():
                 app.state.market_startup_failed = True
                 app.state.market_ready.set()
